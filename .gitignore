@@ -42,7 +42,7 @@ _ReSharper*/
 [Tt]emp/
 [Oo]bj/
 [Bb]uild/
-[Bb]uilds/          # your builds folder in repo root
+[Bb]uilds/
 [Ll]ogs/
 [Uu]ser[Ss]ettings/
 [Mm]emoryCaptures/
@@ -103,3 +103,4 @@ sysinfo.txt
 [Uu]ser[Ss]ettings.meta
 [Bb]ee.meta
 [Bb]ee~.meta
+[Bb]uilds.apk
