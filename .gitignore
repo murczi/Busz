@@ -43,6 +43,7 @@ _ReSharper*/
 [Oo]bj/
 [Bb]uild/
 [Bb]uilds/
+[Bb]uilds/[Aa]ndroid/
 [Ll]ogs/
 [Uu]ser[Ss]ettings/
 [Mm]emoryCaptures/
@@ -103,4 +104,9 @@ sysinfo.txt
 [Uu]ser[Ss]ettings.meta
 [Bb]ee.meta
 [Bb]ee~.meta
-[Bb]uilds.apk
+*.apk
+*.aab
+
+# Unity/Android/Gradle temporary output (your .utmp)
+.utmp/
+**/.utmp/

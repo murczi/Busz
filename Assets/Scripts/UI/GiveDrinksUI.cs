@@ -1,17 +1,22 @@
 #nullable enable
-using System;
 using System.Collections.Generic;
+using System.Linq;
 using Network;
+using Registries;
+using Structs;
 using TMPro;
+using Unity.Collections;
+using Unity.Netcode;
 using UnityEngine;
 
 namespace UI
 {
-    public sealed class DrinksUI : MonoBehaviour
+    public sealed class GiveDrinksUI : MonoBehaviour
     {
+        private NetworkList<PlayerEntry>.OnListChangedDelegate _playersChanged = null!;
+
         [SerializeField] private GameObject uiContainer = null!;
-        [SerializeField] private GameObject waitingUi = null!;
-        [SerializeField] private GameObject playerPrefab = null!;        
+        [SerializeField] private GameObject playerPrefab = null!;
         [SerializeField] private Transform gridRoot = null!;
         [SerializeField] private TextMeshProUGUI drinksToGiveText = null!;
 
@@ -25,41 +30,32 @@ namespace UI
         {
             _gs = FindAnyObjectByType<GameState>();
             _lobby = FindAnyObjectByType<LobbyState>();
+            _playersChanged = _ => Rebuild();
         }
 
         public void Enable()
         {
             if (!_lobby) return;
             if (!_gs) return;
+
+            _givenDrinks.Clear();
             DrinksToGive = DrinksToGiveFromSrv;
-            
-            waitingUi.SetActive(false);
-            
-            if (DrinksToGive <= 0)
-            {
-                WaitForOthers();
-                return;
-            }
-            
-            _lobby.Players.OnListChanged += _ => Rebuild();
+
+            _lobby.Players.OnListChanged -= _playersChanged;
+            _lobby.Players.OnListChanged += _playersChanged;
+
             Rebuild();
             uiContainer.SetActive(true);
         }
 
-        private void WaitForOthers()
-        {
-            uiContainer.SetActive(false);
-            waitingUi.SetActive(true);
-            
-            _gs.SubmitDrinksGivenServerRpc();
-        }
-
         public void Disable()
         {
-            _lobby.Players.OnListChanged -= _ => Rebuild();
+            if (_lobby)
+                _lobby.Players.OnListChanged -= _playersChanged;
+
             uiContainer.SetActive(false);
-            waitingUi.SetActive(false);
         }
+
 
         public void _Reset()
         {
@@ -73,7 +69,7 @@ namespace UI
             {
                 return;
             }
-            
+
             if (!_givenDrinks.TryAdd(id, 1))
             {
                 _givenDrinks[id]++;
@@ -82,19 +78,13 @@ namespace UI
             DrinksToGive--;
             drinksToGiveText.text = DrinksToGive.ToString();
         }
-        
+
         public void SubmitDrinksGiven()
         {
             if (!_gs) return;
-            
             if (DrinksToGive > 0) return;
-            
-            foreach (var givenDrink in _givenDrinks)
-            {
-                _gs.SubmitDrinksGivenServerRpc(givenDrink.Value, id: givenDrink.Key);
-            }
-            
-            _givenDrinks.Clear();
+
+            _gs.SubmitDrinksGivenRpc(GivenDrinksPacket());
         }
 
         private void Rebuild()
@@ -107,9 +97,18 @@ namespace UI
 
             foreach (var p in _lobby.Players)
             {
+                if (p.ClientId == NetworkManager.Singleton.LocalClientId) continue;
+
                 var button = Instantiate(playerPrefab, gridRoot);
-                button.GetComponent<GiveDrinkElement>().clientId = p.ClientId;
+                var giveDrinkElement = button.GetComponent<GiveDrinkElement>();
+                giveDrinkElement.nameText.text = NameRegistry.Get(p.ClientId);
+                giveDrinkElement.clientId = p.ClientId;
             }
+        }
+
+        private FixedString64Bytes GivenDrinksPacket()
+        {
+            return string.Join('|', _givenDrinks.Select(givenDrink => $"{givenDrink.Key}:{givenDrink.Value}").ToList());
         }
     }
 }

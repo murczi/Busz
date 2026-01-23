@@ -1,4 +1,5 @@
 #nullable enable
+using System;
 using System.Linq;
 using Registries;
 using Unity.Netcode;
@@ -7,18 +8,16 @@ using UnityEngine.UI;
 
 namespace UI
 {
-    public sealed class HandButtonsUI : MonoBehaviour
+    public sealed class GuessingUI : MonoBehaviour
     {
-        [Header("Wiring")]
-        [SerializeField] private Transform container = null!;
+        [Header("Wiring")] [SerializeField] private Transform container = null!;
         [SerializeField] private Button cardButtonPrefab = null!;
         [SerializeField] private Button submitButton = null!;
         [SerializeField] private LocalGuessUI guessUI = null!;
 
-        [Header("Sprites")]
-        [SerializeField] private Sprite[] spritesInDeckOrder = new Sprite[52];
+        [Header("Sprites")] [SerializeField] private Sprite[] spritesInDeckOrder = new Sprite[52];
 
-        private Button[] _spawned = new Button[0];
+        private Button[] _spawned = Array.Empty<Button>();
         private int _selectedIndex = -1;
 
         public void RebuildFromLocalHand()

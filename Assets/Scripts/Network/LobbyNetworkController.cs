@@ -35,7 +35,5 @@ namespace Network
 
             SessionType.StartMode = ConnectionMode.None;
         }
-    
-    
     }
 }

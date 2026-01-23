@@ -10,20 +10,16 @@ namespace UI
 {
     public sealed class PyramidUI : MonoBehaviour
     {
-        [Header("Wiring")]
-        [SerializeField] private RectTransform container = null!;
+        [Header("Wiring")] [SerializeField] private RectTransform container = null!;
         [SerializeField] private Image cardImagePrefab = null!;
 
-        [Header("Sprites")]
-        [SerializeField] private Sprite backSprite = null!;
+        [Header("Sprites")] [SerializeField] private Sprite backSprite = null!;
         [SerializeField] private Sprite[] spritesInDeckOrder = new Sprite[52];
 
-        [Header("Layout")]
-        [SerializeField] private float horizontalSpacing = 10f;
+        [Header("Layout")] [SerializeField] private float horizontalSpacing = 10f;
         [SerializeField] private float verticalSpacing = 10f;
 
-        [Header("Reveal")]
-        [SerializeField] private float flipHalfDuration = 0.12f;
+        [Header("Reveal")] [SerializeField] private float flipHalfDuration = 0.12f;
         [SerializeField] private float zoomDuration = 0.5f;
         [SerializeField] private float showDuration = 0.5f;
 
@@ -113,7 +109,7 @@ namespace UI
             var front = ResolveSprite(cardName);
             StartCoroutine(BringToFront(img, front));
         }
-        
+
         private IEnumerator BringToFront(Image img, Sprite? frontSprite)
         {
             var rt = img.rectTransform;
@@ -146,7 +142,6 @@ namespace UI
 
         private IEnumerator Flip(Image img, Sprite? frontSprite, Vector3 startPos)
         {
-
             var rt = img.rectTransform;
 
             var baseScale = rt.localScale;
@@ -203,7 +198,7 @@ namespace UI
 
             rt.localScale = targetScale;
             rt.anchoredPosition3D = targetPos;
-            
+
             GameState? gs = null;
 
             while (gs == null)
@@ -211,10 +206,10 @@ namespace UI
                 gs = FindAnyObjectByType<GameState>();
                 yield return null;
             }
-            
-            gs.SubmitRevealDoneServerRpc();
+
+            gs.SubmitRevealDoneRpc();
         }
-        
+
         private Sprite? ResolveSprite(string cardName)
         {
             if (spritesInDeckOrder == null || spritesInDeckOrder.Length == 0) return null;
@@ -276,6 +271,7 @@ namespace UI
             {
                 if (_slots[i] != null) Destroy(_slots[i].gameObject);
             }
+
             _slots.Clear();
         }
     }

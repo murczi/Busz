@@ -6,19 +6,18 @@ namespace UI
 {
     public class GiveDrinkElement : MonoBehaviour
     {
-        private DrinksUI _drinksUI = null!;
+        private GiveDrinksUI _giveDrinksUI = null!;
         public TextMeshProUGUI nameText = null!;
         public ulong clientId;
 
         private void OnEnable()
         {
-            _drinksUI = FindAnyObjectByType<DrinksUI>();
-            nameText.text = NameRegistry.Get(clientId);
+            _giveDrinksUI = FindAnyObjectByType<GiveDrinksUI>();
         }
 
         public void GotDrink()
         {
-            _drinksUI.GiveDrink(clientId);
+            _giveDrinksUI.GiveDrink(clientId);
         }
     }
 }

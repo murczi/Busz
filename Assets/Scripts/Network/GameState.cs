@@ -14,118 +14,89 @@ namespace Network
 {
     public sealed class GameState : NetworkBehaviour
     {
-        [Header("Rules")]
-        [SerializeField] private int layerCount = 5;
+        [Header("Rules")] public int layerCount = 5;
 
         public NetworkVariable<int> LayerCount { get; } =
             new(0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
-        public NetworkVariable<int> PyramidRemaining { get; } =
-            new(0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        #region Ui Variables
 
-        public NetworkVariable<int> ShuffleSeed { get; } =
-            new(0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        private GuessingUI _guessingUI = null!;
+        private GiveDrinksUI _giveDrinksUI = null!;
+        private DoDrinkUI _doDrinkUI = null!;
+        private WaitingUI _waitingUI = null!;
+        private PyramidUI _pyramidUI = null!;
+
+        #endregion
 
         private readonly Dictionary<ulong, List<string>> _hands = new();
         private readonly Dictionary<ulong, string> _currentGuesses = new();
-        private readonly Dictionary<ulong, int> _drinksToGive = new();
-        private readonly Dictionary<ulong, int> _givenDrinksTotal = new();
+        private readonly HashSet<ulong> _revealDone = new();
+        private readonly HashSet<ulong> _drinksGivenDone = new();
+        private readonly HashSet<ulong> _doDrinksDone = new();
+
         private string _revealedRank = null!;
         private int _currentLayer;
-        
+
         private Stack<string> _pyramid = new();
-        private bool _dealt; 
-        private bool _isGuessing;
-        private int _submittedDone;
         private LobbyState _lobby = null!;
 
         private static readonly string[] Suits = { "H", "D", "C", "S" };
         private static readonly string[] Ranks = { "A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K" };
 
+        private void WinState()
+        {
+            Debug.LogError("Game over");
+        }
         public override void OnNetworkSpawn()
         {
-            if (!IsServer) return;            
-            
+            _guessingUI = FindAnyObjectByType<GuessingUI>();
+            _giveDrinksUI = FindAnyObjectByType<GiveDrinksUI>();
+            _doDrinkUI = FindAnyObjectByType<DoDrinkUI>();
+            _waitingUI = FindAnyObjectByType<WaitingUI>();
+            _pyramidUI = FindAnyObjectByType<PyramidUI>();
             _lobby = FindAnyObjectByType<LobbyState>();
 
-            DealOnce();
+            if (!IsServer) return;
+
+            DealCards();
         }
 
-        private bool AllReady()
-        {
-            _submittedDone++;
-            
-            if (_submittedDone < _lobby.Players.Count) return false;
+        private bool _dealt;
 
-            _submittedDone = 0;
-            
-            return true;
-        }
-        private void DealOnce()
+        private void DealCards()
         {
-            
-            #region only once
             if (_dealt) return;
             _dealt = true;
-            #endregion
-            
-            #region get _lobby
-            if (_lobby == null)
-            {
-                Debug.LogError("GameState: LobbyState not found. Ensure LobbyState persists into the Game scene.");
-                return;
-            }
+            if (!ValidateLobby()) return;
 
-            if (_lobby.Players.Count == 0)
-            {
-                Debug.LogError("GameState: No players in LobbyState.Players.");
-                return;
-            }
-            #endregion
-            
-            #region setup vars
+
+            var deck = BuildShuffledDeck(new Random(Environment.TickCount));
+
+            DealPyramid(deck);
+            DealHands(deck);
+
+            _currentGuesses.Clear();
+            _revealDone.Clear();
+            _drinksGivenDone.Clear();
+            _doDrinksDone.Clear();
+
+
+            //Start GameLoop
+            GoToGuessingRpc();
+        }
+
+        private void DealPyramid(Stack<string> deck)
+        {
             var totalPyramid = TotalCardCount(layerCount);
-            var totalHandCards = _lobby.Players.Count * layerCount;
-            var totalNeeded = totalPyramid + totalHandCards;
-            #endregion
-            
-            #region Validate cards needed
-
-            if (totalNeeded > 104)
-            {
-                Debug.LogError($"GameState: Not enough cards. Needed={totalNeeded}, deck=104.");
-                return;
-            }
-
-            #endregion
-
-            //set layer count
             LayerCount.Value = layerCount;
-
-            #region set seed
-
-            ShuffleSeed.Value = Environment.TickCount;
-            var rng = new Random(ShuffleSeed.Value);
-
-            #endregion
-
-            //build deck
-            var deck = BuildShuffledDeck(rng);
-
-            #region build pyramid from deck
-
             _pyramid = new Stack<string>(totalPyramid);
             for (var i = 0; i < totalPyramid; i++)
                 _pyramid.Push(deck.Pop());
-            
+        }
 
-            #endregion
-            
-            //set network var
-            PyramidRemaining.Value = _pyramid.Count;
-            
-            #region deal hands
-
+        private void DealHands(Stack<string> deck)
+        {
             _hands.Clear();
             foreach (var player in _lobby.Players)
             {
@@ -134,216 +105,305 @@ namespace Network
                     hand.Add(deck.Pop());
 
                 _hands[player.ClientId] = hand;
-                SendHandToClient(player.ClientId, hand);
+
+                DealHandRpc(Pack(hand), new RpcParams
+                {
+                    Send = new RpcSendParams
+                    {
+                        Target = NetworkManager.RpcTarget.Single(player.ClientId, RpcTargetUse.Temp)
+                    }
+                });
             }
-
-            #endregion
-
-            GoToGuessingClientRpc();
         }
 
-        [Rpc(SendTo.Server,InvokePermission = RpcInvokePermission.Everyone)]
-        public void SubmitGuessRpc(string rank, RpcParams rpcParams = default)
-        {
-            if (!IsServer) return;
-
-            if (!_isGuessing) return;
-
-            if (!_lobby) return;
-
-            var sender = rpcParams.Receive.SenderClientId;
-            _currentGuesses[sender] = rank;
-
-            if (_currentGuesses.Count < _lobby.Players.Count) return;
-            
-            RevealNext();
-        }
-
-        [Rpc(SendTo.Server,InvokePermission = RpcInvokePermission.Everyone)]
-        public void SubmitRevealDoneServerRpc(RpcParams rpcParams = default)
-        {
-            if (!IsServer) return;
-            
-            if (!_lobby) return;
-
-            if (!AllReady()) return;
-            
-            ResolveDrinks();
-        }
-        
-        [Rpc(SendTo.Server,InvokePermission = RpcInvokePermission.Everyone)]
-        public void SubmitDrinksGivenServerRpc(int drinks = -1, ulong id = ulong.MaxValue, RpcParams rpcParams = default)
-        {
-            if (!IsServer) return;
-            
-            if (!_lobby) return;
-
-            var sender = rpcParams.Receive.SenderClientId;
-            
-            if (!_drinksToGive.TryGetValue(sender, out var value)) return;
-
-            if (value != 0 && value > drinks) return;
-            
-            if (id != ulong.MaxValue && drinks != -1)
-            {
-                _givenDrinksTotal[id] = drinks;
-            }
-            
-            GoToDoDrinksClientRpc();
-        }
-
-        [Rpc(SendTo.Server,InvokePermission = RpcInvokePermission.Everyone)]
-        public void SubmitDoDrinksDoneServerRpc(RpcParams rpcParams = default)
-        {
-            if (!IsServer) return;
-            
-            if (!_lobby) return;
-            
-            if (!AllReady()) return;
-
-            _givenDrinksTotal.Clear();
-            
-            GoToGuessingClientRpc();
-        }
-      
-        [ClientRpc]
-        private void GoToGuessingClientRpc()
-        {
-            var dUi = FindAnyObjectByType<DoDrinkUI>();
-            dUi?.Disable();
-            
-            var ui = FindAnyObjectByType<HandButtonsUI>();
-            _isGuessing = true;
-            ui?.Enable();
-        }
-        
         private void RevealNext()
         {
-            if (_pyramid.Count == 0) return;
+            if (_pyramid.Count == 0)
+            {
+                WinState();
+                return;
+            }
 
-            var total = TotalCardCount(LayerCount.Value);
-
-            var poppedSoFar = total - _pyramid.Count;
+            var poppedSoFar = TotalCardCount(LayerCount.Value) - _pyramid.Count;
 
             _currentLayer = LayerFromBottomByPoppedIndex(LayerCount.Value, poppedSoFar);
 
-            var revealIndex = poppedSoFar;
-
             var revealedName = _pyramid.Pop();
-            PyramidRemaining.Value = _pyramid.Count;
 
-            RevealClientRpc(new FixedString32Bytes(revealedName), revealIndex);
+            DoRevealRpc(new FixedString32Bytes(revealedName), poppedSoFar);
 
             _revealedRank = RankOf(revealedName);
         }
 
-        [ClientRpc]
-        private void RevealClientRpc(FixedString32Bytes cardName, int revealIndex)
-        {
-            var hUi = FindAnyObjectByType<HandButtonsUI>();
-            _isGuessing = false;
-            hUi?.Disable();
-            
-            var pUi = FindAnyObjectByType<PyramidUI>();
-            pUi?.Reveal(cardName.ToString(), revealIndex);
-        }
-        
         private void ResolveDrinks()
         {
-            foreach (var p in _lobby.Players)
+            var anyMatches = false;
+            foreach (var player in _lobby.Players)
             {
-                var id = p.ClientId;
+                var id = player.ClientId;
 
-                if (!_hands.TryGetValue(id, out var hand))
-                    hand = new List<string>();
+                var drinksToGive = CalculateDrinksToGive(DismissMatching(id), id);
 
-                var matching = hand.Where(c => RankOf(c) == _revealedRank).ToList();
-
-                #region Discard mathcing
-                if (matching.Count > 0)
+                var sendParams = new RpcParams
                 {
-                    foreach (var m in matching) hand.Remove(m);
+                    Send = new RpcSendParams
+                    {
+                        Target = NetworkManager.RpcTarget.Single(id, RpcTargetUse.Temp)
+                    }
+                };
 
-                    _hands[id] = hand;
-
-                    SendHandToClient(id, hand);
+                if (drinksToGive > 0)
+                {
+                    anyMatches = true;
+                    GoToGiveDrinksRpc(drinksToGive, sendParams);
                 }
-                #endregion
-
-                var guessRank = _currentGuesses.GetValueOrDefault(id, "");
-
-                var multiplier = string.Equals(guessRank, _revealedRank, StringComparison.OrdinalIgnoreCase) ? 2 : 1;
-
-                var drinksToGive = matching.Count * multiplier * _currentLayer;
-
-                _drinksToGive[id] = drinksToGive;
-                DrinksClientRpc(id, drinksToGive);
+                else
+                {
+                    _drinksGivenDone.Add(id);
+                    SendToWait(id);
+                }
             }
 
             _currentGuesses.Clear();
-        }
-        
-        [ClientRpc]
-        private void DrinksClientRpc(ulong playerId, int drinksToGive)
-        {
-            if (!NetworkManager.Singleton) return;
-            if (NetworkManager.Singleton.LocalClientId != playerId) return;
 
-            var ui = FindAnyObjectByType<DrinksUI>();
-            ui.DrinksToGiveFromSrv = drinksToGive;
-            ui?.Enable();
+            if (anyMatches) return;
+            _drinksGivenDone.Clear();
+            GoToGuessingRpc();
         }
-        
-        [ClientRpc]
-        private void GoToDoDrinksClientRpc()
+
+        private List<string> DismissMatching(ulong id)
         {
-            var dUi = FindAnyObjectByType<DrinksUI>();
-            dUi?.Disable();
-            
-            var ui = FindAnyObjectByType<DoDrinkUI>();
-            ui?.Enable(_givenDrinksTotal);
-        }
-    
-        private void SendHandToClient(ulong clientId, List<string> hand)
-        {
-            var packed = Pack(hand);
-            var rpcParams = new ClientRpcParams
+            if (!_hands.TryGetValue(id, out var hand))
+                hand = new List<string>();
+
+            var matching = hand.Where(c => RankOf(c) == _revealedRank).ToList();
+
+            if (!matching.Any()) return matching;
+            foreach (var m in matching) hand.Remove(m);
+            _hands[id] = hand;
+
+            DealHandRpc(Pack(hand), new RpcParams
             {
-                Send = new ClientRpcSendParams { TargetClientIds = new[] { clientId } }
-            };
-            ReceiveHandClientRpc(packed, rpcParams);
+                Send = new RpcSendParams
+                {
+                    Target = NetworkManager.RpcTarget.Single(id, RpcTargetUse.Temp)
+                }
+            });
+
+            return matching;
         }
 
-        [ClientRpc]
-        private void ReceiveHandClientRpc(FixedString512Bytes packedHand, ClientRpcParams rpcParams = default)
+        private int CalculateDrinksToGive(List<string> matching, ulong id)
+        {
+            var guessRank = _currentGuesses.GetValueOrDefault(id, "");
+            var multiplier = string.Equals(guessRank, _revealedRank, StringComparison.OrdinalIgnoreCase) ? 2 : 1;
+
+            var drinksToGive = matching.Count * multiplier * _currentLayer;
+            return drinksToGive;
+        }
+
+        private void SendToWait(ulong id)
+        {
+            GoToWaitingRpc(new RpcParams
+            {
+                Send = new RpcSendParams
+                {
+                    Target = NetworkManager.RpcTarget.Single(id, RpcTargetUse.Temp)
+                }
+            });
+        }
+
+        private static Dictionary<ulong, int> GivenDrinksPacketParse(string? packet)
+        {
+            var dict = new Dictionary<ulong, int>();
+
+            if (string.IsNullOrWhiteSpace(packet))
+                return dict;
+
+            var pairs = packet.Split('|', StringSplitOptions.RemoveEmptyEntries);
+
+            foreach (var pair in pairs)
+            {
+                var parts = pair.Split(':', 2, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length != 2) continue;
+
+                if (!ulong.TryParse(parts[0], out var key)) continue;
+                if (!int.TryParse(parts[1], out var value)) continue;
+
+                dict[key] = value;
+            }
+
+            return dict;
+        }
+
+        [Rpc(SendTo.SpecifiedInParams, InvokePermission = RpcInvokePermission.Server)]
+        private void DealHandRpc(FixedString512Bytes packedHand, RpcParams rpcParams = default)
         {
             var parts = packedHand.ToString().Split('|', StringSplitOptions.RemoveEmptyEntries);
 
             var list = new List<Card>(parts.Length);
-            
-            list.AddRange(parts.Select(_name => new Card { Name = _name, Value = RankToValue(_name) }));
+
+            list.AddRange(parts.Select(cardName => new Card { Name = cardName, Value = RankToValue(cardName) }));
 
             var localId = NetworkManager.Singleton.LocalClientId;
             HandRegistry.Set(localId, list);
 
-            var ui = FindAnyObjectByType<HandButtonsUI>();
-            ui?.RebuildFromLocalHand();
+            _guessingUI.RebuildFromLocalHand();
         }
 
-        Dictionary<ulong, int> SumDictionaries(IReadOnlyDictionary<ulong, int> a, IReadOnlyDictionary<ulong, int> b)
+        [Rpc(SendTo.SpecifiedInParams, InvokePermission = RpcInvokePermission.Server)]
+        private void GiveDrinksToPlayerRpc(int drinks, RpcParams rpcParams = default)
         {
-            var result = new Dictionary<ulong, int>(a.Count + b.Count);
-
-            foreach (var (k, v) in a)
-                result[k] = v;
-
-            foreach (var (k, v) in b)
-                result[k] = result.TryGetValue(k, out var existing) ? existing + v : v;
-
-            return result;
+            _doDrinkUI.AddDrink(drinks);
         }
-        
-        //build decks
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
+        public void SubmitGuessRpc(string rank, RpcParams rpcParams = default)
+        {
+            if (!IsServer) return;
+            if (!ValidateLobby()) return;
+
+            var id = rpcParams.Receive.SenderClientId;
+            _currentGuesses[id] = rank;
+
+            SendToWait(id);
+
+            if (_currentGuesses.Count + _hands.Count(x => x.Value.Count == 0) < _lobby.Players.Count) return;
+
+            _revealDone.Clear();
+            RevealNext();
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
+        public void SubmitRevealDoneRpc(RpcParams rpcParams = default)
+        {
+            if (!IsServer) return;
+            if (!ValidateLobby()) return;
+
+            var senderId = rpcParams.Receive.SenderClientId;
+            if (!_revealDone.Add(senderId)) return;
+
+            if (_revealDone.Count < _lobby.Players.Count) return;
+
+            _revealDone.Clear();
+            ResolveDrinks();
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
+        public void SubmitDrinksGivenRpc(FixedString64Bytes packet = default, RpcParams rpcParams = default)
+        {
+            if (!IsServer) return;
+            if (!ValidateLobby()) return;
+
+            var senderId = rpcParams.Receive.SenderClientId;
+
+            if (packet != default)
+            {
+                var givenDrinks = GivenDrinksPacketParse(packet.ToString());
+                foreach (var givenDrink in givenDrinks)
+                {
+                    GiveDrinksToPlayerRpc(givenDrink.Value, new RpcParams
+                    {
+                        Send = new RpcSendParams
+                        {
+                            Target = NetworkManager.RpcTarget.Single(givenDrink.Key, RpcTargetUse.Temp)
+                        }
+                    });
+                }
+            }
+            else
+            {
+                _drinksGivenDone.Add(senderId);
+                SendToWait(senderId);
+            }
+
+            SendToWait(senderId);
+
+            if (!_drinksGivenDone.Add(senderId) || _drinksGivenDone.Count < _lobby.Players.Count) return;
+
+            _drinksGivenDone.Clear();
+            GoToDoDrinksRpc();
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
+        public void SubmitDoDrinksDoneRpc(RpcParams rpcParams = default)
+        {
+            if (!IsServer) return;
+            if (!ValidateLobby()) return;
+
+            var senderId = rpcParams.Receive.SenderClientId;
+
+            SendToWait(senderId);
+
+            if (!_doDrinksDone.Add(senderId) || _doDrinksDone.Count < _lobby.Players.Count) return;
+
+            if (_hands.All(x => x.Value.Count == 0))
+            {
+                WinState();
+                return;
+            }
+            _doDrinksDone.Clear();
+            GoToGuessingRpc();
+        }
+
+        [Rpc(SendTo.SpecifiedInParams, InvokePermission = RpcInvokePermission.Server)]
+        private void GoToWaitingRpc(RpcParams rpcParams = default)
+        {
+            //Disable
+            _guessingUI.Disable();
+            _doDrinkUI.Disable();
+            _giveDrinksUI.Disable();
+
+            //Enable
+            _waitingUI.Enable();
+        }
+
+        [Rpc(SendTo.ClientsAndHost, InvokePermission = RpcInvokePermission.Server)]
+        private void GoToGuessingRpc()
+        {
+            //Disable
+            _waitingUI.Disable();
+            _doDrinkUI.Disable();
+            _giveDrinksUI.Disable();
+
+            //Enable
+            _guessingUI.Enable();
+        }
+
+        [Rpc(SendTo.ClientsAndHost, InvokePermission = RpcInvokePermission.Server)]
+        private void DoRevealRpc(FixedString32Bytes cardName, int revealIndex)
+        {
+            //Disable
+            _guessingUI.Disable();
+            _waitingUI.Disable();
+
+            //Enable
+            _pyramidUI.Reveal(cardName.ToString(), revealIndex);
+        }
+
+        [Rpc(SendTo.SpecifiedInParams, InvokePermission = RpcInvokePermission.Server)]
+        private void GoToGiveDrinksRpc(int drinksToGive, RpcParams rpcParams = default)
+        {
+            //Disable
+            _waitingUI.Disable();
+
+            //Enable
+            _giveDrinksUI.DrinksToGiveFromSrv = drinksToGive;
+            _giveDrinksUI.Enable();
+        }
+
+        [Rpc(SendTo.ClientsAndHost, InvokePermission = RpcInvokePermission.Server)]
+        private void GoToDoDrinksRpc()
+        {
+            //Disable
+            _waitingUI.Disable();
+            _giveDrinksUI.Disable();
+            _guessingUI.Disable();
+
+            //Enable
+            _doDrinkUI.Enable();
+        }
+
         private static Stack<string> BuildShuffledDeck(Random rng)
         {
             var list = new List<string>(104);
@@ -351,8 +411,8 @@ namespace Network
             for (var d = 0; d < 2; d++)
             {
                 foreach (var suit in Suits)
-                foreach (var rank in Ranks)
-                    list.Add($"{rank}{suit}");
+                    foreach (var rank in Ranks)
+                        list.Add($"{rank}{suit}");
             }
 
             for (var i = list.Count - 1; i > 0; i--)
@@ -364,14 +424,11 @@ namespace Network
             return new Stack<string>(list);
         }
 
-        //packet generation
         private static FixedString512Bytes Pack(IEnumerable<string> names) =>
             new(string.Join("|", names));
 
-        //calc total pyramid cards
         private static int TotalCardCount(int layers) => layers * (layers + 1) / 2;
 
-        //calc current layer
         private static int LayerFromBottomByPoppedIndex(int layers, int poppedIndex)
         {
             var layer = 1;
@@ -387,14 +444,12 @@ namespace Network
             return layer;
         }
 
-        //get rank of card
         private static string RankOf(string cardName)
         {
             if (string.IsNullOrEmpty(cardName)) return "";
             return cardName.Length >= 3 ? cardName[..^1] : cardName[..1];
         }
 
-        //convert rank to value
         private static int RankToValue(string cardName)
         {
             var rank = RankOf(cardName);
@@ -406,6 +461,20 @@ namespace Network
                 "J" => 11,
                 _ => int.TryParse(rank, out var v) ? v : 0
             };
+        }
+
+        private bool ValidateLobby()
+        {
+            if (!_lobby)
+            {
+                Debug.LogError("GameState: LobbyState not found. Ensure LobbyState persists into the Game scene.");
+                return false;
+            }
+
+            if (_lobby.Players.Count != 0) return true;
+
+            Debug.LogError("GameState: No players in LobbyState.Players.");
+            return false;
         }
     }
 }
