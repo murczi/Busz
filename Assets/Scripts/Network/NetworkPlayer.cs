@@ -1,4 +1,6 @@
 #nullable enable
+using Enums;
+using Structs;
 using Unity.Netcode;
 
 namespace Network
@@ -12,5 +14,11 @@ namespace Network
             gs.SubmitGuessRpc(new string(rank));
         }
 
+        public void SubmitBusGuess(BusGuessTypes type)
+        {
+            var gs = FindAnyObjectByType<BusGameState>();
+            if (gs == null) return;
+            gs.SubmitGuessRpc((int)type);
+        }
     }
 }

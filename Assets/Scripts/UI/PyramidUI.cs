@@ -33,22 +33,22 @@ namespace UI
 
         private IEnumerator WaitAndBuild()
         {
-            GameState? gs = null;
+            LobbyState? ls = null;
 
-            while (gs == null)
+            while (ls == null)
             {
-                gs = FindAnyObjectByType<GameState>();
+                ls = FindAnyObjectByType<LobbyState>();
                 yield return null;
             }
 
-            while (gs.LayerCount.Value <= 0)
+            while (ls.LayerCount.Value <= 0)
                 yield return null;
 
-            _levels = gs.LayerCount.Value;
+            _levels = ls.LayerCount.Value;
             BuildPyramid(_levels);
         }
 
-        public void BuildPyramid(int levels)
+        private void BuildPyramid(int levels)
         {
             Clear();
 
@@ -68,8 +68,6 @@ namespace UI
 
             var pyramidH = levels * cardH + (levels - 1) * verticalSpacing;
             var y0 = -pyramidH / 2f + cardH / 2f;
-
-            var revealIndex = 0;
 
             for (var row = 0; row < levels; row++)
             {
@@ -94,7 +92,6 @@ namespace UI
                     rt.localScale = Vector3.one;
 
                     _slots.Add(img);
-                    revealIndex++;
                 }
             }
         }
@@ -267,9 +264,9 @@ namespace UI
 
         private void Clear()
         {
-            for (var i = 0; i < _slots.Count; i++)
+            foreach (var t in _slots)
             {
-                if (_slots[i] != null) Destroy(_slots[i].gameObject);
+                if (t != null) Destroy(t.gameObject);
             }
 
             _slots.Clear();

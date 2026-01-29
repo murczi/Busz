@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Registries;
 using Unity.Netcode;
@@ -17,20 +18,19 @@ namespace UI
 
         [Header("Sprites")] [SerializeField] private Sprite[] spritesInDeckOrder = new Sprite[52];
 
-        private Button[] _spawned = Array.Empty<Button>();
-        private int _selectedIndex = -1;
+        private Dictionary<Button, string> _spawned = new();
 
         public void RebuildFromLocalHand()
         {
             Clear();
 
-            if (NetworkManager.Singleton == null) return;
+            if (!NetworkManager.Singleton) return;
             var id = NetworkManager.Singleton.LocalClientId;
 
             var hand = HandRegistry.Get(id);
             if (hand == null || hand.Count == 0) return;
 
-            _spawned = new Button[hand.Count];
+            _spawned = new(hand.Count);
 
             for (var i = 0; i < hand.Count; i++)
             {
@@ -39,30 +39,28 @@ namespace UI
                 var rank = RankOf(cardName);
 
                 var btn = Instantiate(cardButtonPrefab, container);
-                _spawned[i] = btn;
+                _spawned[btn] = rank;
 
                 var img = btn.GetComponent<Image>();
-                if (img != null)
+                if (img)
                 {
                     img.sprite = ResolveSprite(cardName);
                     img.preserveAspect = true;
                 }
 
-                btn.onClick.AddListener(() => Select(index, rank));
+                btn.onClick.AddListener(() => Select(btn, rank));
             }
-
-            Select(0, RankOf(hand[0].Name));
         }
 
-        private void Select(int index, string rank)
+        private void Select(Button index, string rank)
         {
-            _selectedIndex = index;
             guessUI.PickRank(rank);
 
-            for (var i = 0; i < _spawned.Length; i++)
+            foreach (var button in _spawned)
             {
-                if (_spawned[i] == null) continue;
-                _spawned[i].interactable = i != _selectedIndex;
+                if (!button.Key) continue;
+                if (button.Value == guessUI.PrevRank) continue;
+                button.Key.interactable = button.Key != index;
             }
         }
 
@@ -123,24 +121,23 @@ namespace UI
 
         private void Clear()
         {
-            _selectedIndex = -1;
-
-            if (_spawned != null)
+            if (_spawned.Any())
             {
                 foreach (var b in _spawned)
                 {
-                    if (b != null) Destroy(b.gameObject);
+                    if (b.Key) Destroy(b.Key.gameObject);
                 }
             }
 
-            _spawned = new Button[0];
+            _spawned = new(0);
         }
 
         public void Enable()
         {
             foreach (var button in _spawned)
             {
-                button.interactable = true;
+                if (button.Value == guessUI.PrevRank) continue;
+                button.Key.interactable = true;
                 submitButton.interactable = true;
             }
         }
@@ -149,7 +146,7 @@ namespace UI
         {
             foreach (var button in _spawned)
             {
-                button.interactable = false;
+                button.Key.interactable = false;
                 submitButton.interactable = false;
             }
         }

@@ -7,26 +7,31 @@ namespace UI
 {
     public sealed class LocalGuessUI : MonoBehaviour
     {
-        [SerializeField] private string selectedRank = "K";
+        private string _selectedRank = null!;
+        public string PrevRank { get; private set; } = null!;
+
         private NetworkPlayer? _player;
 
-        private void Update()
+        private void Awake()
         {
-            if (_player != null) return;
-            if (NetworkManager.Singleton == null) return;
+            if (_player) return;
+            if (!NetworkManager.Singleton) return;
 
             var localObj = NetworkManager.Singleton.SpawnManager.GetLocalPlayerObject();
-            if (localObj == null) return;
+            if (!localObj) return;
 
             _player = localObj.GetComponent<NetworkPlayer>();
         }
 
-        public void PickRank(string rank) => selectedRank = rank;
+        public void PickRank(string rank) => _selectedRank = rank;
 
         public void Submit()
         {
-            if (_player == null) return;
-            _player.SubmitGuess(selectedRank);
+            if (_selectedRank == PrevRank | string.IsNullOrEmpty(_selectedRank)) return;
+            if (!_player) return;
+
+            _player.SubmitGuess(_selectedRank);
+            PrevRank = _selectedRank;
         }
     }
 }

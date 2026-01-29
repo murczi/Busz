@@ -10,6 +10,19 @@ namespace Network
     {
         public NetworkList<PlayerEntry> Players { get; } = new();
 
+        public NetworkVariable<int> LayerCount =
+            new(0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        public NetworkVariable<ulong> LoserId =
+            new(0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
+        public void SetLayerCountRpc(int layerCount)
+        {
+            if (!IsServer) return;
+            LayerCount.Value = layerCount;
+        }
+
         private void Awake()
         {
             DontDestroyOnLoad(gameObject);
@@ -52,7 +65,6 @@ namespace Network
             {
                 if (Players[i].ClientId == clientId)
                     Players.RemoveAt(i);
-                
             }
         }
     }

@@ -8,6 +8,7 @@ using UI;
 using Unity.Collections;
 using Unity.Netcode;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using Random = System.Random;
 
 namespace Network
@@ -15,9 +16,6 @@ namespace Network
     public sealed class GameState : NetworkBehaviour
     {
         [Header("Rules")] public int layerCount = 5;
-
-        public NetworkVariable<int> LayerCount { get; } =
-            new(0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
         #region Ui Variables
 
@@ -44,10 +42,37 @@ namespace Network
         private static readonly string[] Suits = { "H", "D", "C", "S" };
         private static readonly string[] Ranks = { "A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K" };
 
-        private void WinState()
+        private ulong GetLoser()
         {
-            Debug.LogError("Game over");
+            var playersLeft = _hands.Where(x => x.Value.Any()).ToList();
+            if (playersLeft.Count == 0) return default;
+
+            var totals = playersLeft
+                .Select(x => new { x.Key, Total = x.Value.Sum(RankToValue) })
+                .ToList();
+
+            var lowestTotal = totals.Min(x => x.Total);
+            var playerWithLowestTotal = totals.Where(x => x.Total == lowestTotal).ToList();
+
+            return playerWithLowestTotal.Count == 1 ? playerWithLowestTotal[0].Key : default;
         }
+
+        public void WinState()
+        {
+            _lobby.LoserId.Value = GetLoser();
+            StartBusSceneRpc();
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
+        private void StartBusSceneRpc()
+        {
+            if (!IsServer) return;
+
+            if (!ValidateLobby()) return;
+
+            NetworkManager.SceneManager.LoadScene("BusScene", LoadSceneMode.Single);
+        }
+
         public override void OnNetworkSpawn()
         {
             _guessingUI = FindAnyObjectByType<GuessingUI>();
@@ -57,6 +82,7 @@ namespace Network
             _pyramidUI = FindAnyObjectByType<PyramidUI>();
             _lobby = FindAnyObjectByType<LobbyState>();
 
+            layerCount = _lobby.LayerCount.Value;
             if (!IsServer) return;
 
             DealCards();
@@ -89,7 +115,6 @@ namespace Network
         private void DealPyramid(Stack<string> deck)
         {
             var totalPyramid = TotalCardCount(layerCount);
-            LayerCount.Value = layerCount;
             _pyramid = new Stack<string>(totalPyramid);
             for (var i = 0; i < totalPyramid; i++)
                 _pyramid.Push(deck.Pop());
@@ -124,9 +149,9 @@ namespace Network
                 return;
             }
 
-            var poppedSoFar = TotalCardCount(LayerCount.Value) - _pyramid.Count;
+            var poppedSoFar = TotalCardCount(layerCount) - _pyramid.Count;
 
-            _currentLayer = LayerFromBottomByPoppedIndex(LayerCount.Value, poppedSoFar);
+            _currentLayer = LayerFromBottomByPoppedIndex(layerCount, poppedSoFar);
 
             var revealedName = _pyramid.Pop();
 
@@ -342,6 +367,7 @@ namespace Network
                 WinState();
                 return;
             }
+
             _doDrinksDone.Clear();
             GoToGuessingRpc();
         }
