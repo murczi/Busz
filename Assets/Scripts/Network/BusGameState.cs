@@ -101,14 +101,14 @@ namespace Network
             if (_revealDone.Count < _lobby.Players.Count) return;
 
             _revealDone.Clear();
-            ResolveRound(senderId);
+            ResolveRound();
         }
 
         private bool _first = true;
 
-        private void ResolveRound(ulong id)
+        private void ResolveRound()
         {
-            BusGuessTypes revealedToGuessType = BusGuessTypes.None;
+            var revealedToGuessType = BusGuessTypes.None;
 
             if (_first)
             {
@@ -146,7 +146,7 @@ namespace Network
                 {
                     Send = new RpcSendParams
                     {
-                        Target = NetworkManager.RpcTarget.Single(id, RpcTargetUse.Temp)
+                        Target = NetworkManager.RpcTarget.Single(_loserId, RpcTargetUse.Temp)
                     }
                 });
 

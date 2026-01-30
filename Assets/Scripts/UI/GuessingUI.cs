@@ -34,7 +34,6 @@ namespace UI
 
             for (var i = 0; i < hand.Count; i++)
             {
-                var index = i;
                 var cardName = hand[i].Name;
                 var rank = RankOf(cardName);
 
@@ -55,11 +54,11 @@ namespace UI
         private void Select(Button index, string rank)
         {
             guessUI.PickRank(rank);
+            submitButton.interactable = true;
 
-            foreach (var button in _spawned)
+            foreach (var button in _spawned.Where(button => button.Key).Where(button =>
+                         _spawned.Select(x => x.Value).Distinct().Count() <= 1 || button.Value != guessUI.PrevRank))
             {
-                if (!button.Key) continue;
-                if (button.Value == guessUI.PrevRank) continue;
                 button.Key.interactable = button.Key != index;
             }
         }
@@ -123,9 +122,9 @@ namespace UI
         {
             if (_spawned.Any())
             {
-                foreach (var b in _spawned)
+                foreach (var b in _spawned.Where(b => b.Key))
                 {
-                    if (b.Key) Destroy(b.Key.gameObject);
+                    Destroy(b.Key.gameObject);
                 }
             }
 
@@ -134,11 +133,10 @@ namespace UI
 
         public void Enable()
         {
-            foreach (var button in _spawned)
+            foreach (var button in _spawned.Where(button =>
+                         _spawned.Select(x => x.Value).Distinct().Count() <= 1 || button.Value != guessUI.PrevRank))
             {
-                if (button.Value == guessUI.PrevRank) continue;
                 button.Key.interactable = true;
-                submitButton.interactable = true;
             }
         }
 

@@ -101,12 +101,12 @@ namespace UI
 
                 var button = Instantiate(playerPrefab, gridRoot);
                 var giveDrinkElement = button.GetComponent<GiveDrinkElement>();
-                giveDrinkElement.nameText.text = NameRegistry.Get(p.ClientId);
+                giveDrinkElement.nameText.text = p.Name.ToString();
                 giveDrinkElement.clientId = p.ClientId;
             }
         }
 
-        private FixedString64Bytes GivenDrinksPacket()
+        private FixedString512Bytes GivenDrinksPacket()
         {
             return string.Join('|', _givenDrinks.Select(givenDrink => $"{givenDrink.Key}:{givenDrink.Value}").ToList());
         }

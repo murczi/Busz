@@ -11,8 +11,14 @@ namespace UI
     public sealed class BusGuessUI : MonoBehaviour
     {
         private NetworkPlayer? _player;
-        [SerializeField] private Button redButton, blackButton, higherButton, sameButton, lowerButton;
-        [SerializeField] private GameObject uiContainer;
+
+        [SerializeField] private Button redButton = null!,
+            blackButton = null!,
+            higherButton = null!,
+            sameButton = null!,
+            lowerButton = null!;
+
+        [SerializeField] private GameObject uiContainer = null!;
 
         private bool? IsLoser()
         {

@@ -54,7 +54,9 @@ namespace Network
             var lowestTotal = totals.Min(x => x.Total);
             var playerWithLowestTotal = totals.Where(x => x.Total == lowestTotal).ToList();
 
-            return playerWithLowestTotal.Count == 1 ? playerWithLowestTotal[0].Key : default;
+            return playerWithLowestTotal.Count == 1
+                ? playerWithLowestTotal[0].Key
+                : playerWithLowestTotal[UnityEngine.Random.Range(0, playerWithLowestTotal.Count)].Key;
         }
 
         public void WinState()
@@ -143,12 +145,6 @@ namespace Network
 
         private void RevealNext()
         {
-            if (_pyramid.Count == 0)
-            {
-                WinState();
-                return;
-            }
-
             var poppedSoFar = TotalCardCount(layerCount) - _pyramid.Count;
 
             _currentLayer = LayerFromBottomByPoppedIndex(layerCount, poppedSoFar);
@@ -191,8 +187,15 @@ namespace Network
 
             _currentGuesses.Clear();
 
+            if (_pyramid.Count == 0)
+            {
+                WinState();
+                return;
+            }
+
             if (anyMatches) return;
             _drinksGivenDone.Clear();
+
             GoToGuessingRpc();
         }
 
@@ -255,7 +258,10 @@ namespace Network
                 if (!ulong.TryParse(parts[0], out var key)) continue;
                 if (!int.TryParse(parts[1], out var value)) continue;
 
-                dict[key] = value;
+                if (dict.TryGetValue(key, out var cur))
+                    dict[key] = cur + value;
+                else
+                    dict[key] = value;
             }
 
             return dict;
@@ -314,38 +320,51 @@ namespace Network
             ResolveDrinks();
         }
 
+        private readonly Dictionary<ulong, int> _givenDrinksTotals = new();
+
         [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
-        public void SubmitDrinksGivenRpc(FixedString64Bytes packet = default, RpcParams rpcParams = default)
+        public void SubmitDrinksGivenRpc(FixedString512Bytes packet = default, RpcParams rpcParams = default)
         {
             if (!IsServer) return;
             if (!ValidateLobby()) return;
 
             var senderId = rpcParams.Receive.SenderClientId;
 
-            if (packet != default)
+            if (packet.Length > 0)
             {
                 var givenDrinks = GivenDrinksPacketParse(packet.ToString());
-                foreach (var givenDrink in givenDrinks)
+                foreach (var (targetId, amount) in givenDrinks)
                 {
-                    GiveDrinksToPlayerRpc(givenDrink.Value, new RpcParams
-                    {
-                        Send = new RpcSendParams
-                        {
-                            Target = NetworkManager.RpcTarget.Single(givenDrink.Key, RpcTargetUse.Temp)
-                        }
-                    });
+                    if (_givenDrinksTotals.TryGetValue(targetId, out var cur))
+                        _givenDrinksTotals[targetId] = cur + amount;
+                    else
+                        _givenDrinksTotals[targetId] = amount;
                 }
             }
-            else
+
+            if (!_drinksGivenDone.Add(senderId)) return;
+
+            if (_drinksGivenDone.Count < _lobby.Players.Count)
             {
-                _drinksGivenDone.Add(senderId);
                 SendToWait(senderId);
+                return;
             }
 
-            SendToWait(senderId);
+            foreach (var p in _lobby.Players)
+            {
+                var targetId = p.ClientId;
+                _givenDrinksTotals.TryGetValue(targetId, out var total);
 
-            if (!_drinksGivenDone.Add(senderId) || _drinksGivenDone.Count < _lobby.Players.Count) return;
+                GiveDrinksToPlayerRpc(total, new RpcParams
+                {
+                    Send = new RpcSendParams
+                    {
+                        Target = NetworkManager.RpcTarget.Single(targetId, RpcTargetUse.Temp)
+                    }
+                });
+            }
 
+            _givenDrinksTotals.Clear();
             _drinksGivenDone.Clear();
             GoToDoDrinksRpc();
         }

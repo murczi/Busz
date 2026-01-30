@@ -27,7 +27,7 @@ namespace UI
 
         public void Submit()
         {
-            if (_selectedRank == PrevRank | string.IsNullOrEmpty(_selectedRank)) return;
+            if (string.IsNullOrEmpty(_selectedRank)) return;
             if (!_player) return;
 
             _player.SubmitGuess(_selectedRank);

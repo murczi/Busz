@@ -1,4 +1,6 @@
+using System;
 using Network;
+using Structs;
 using TMPro;
 using Unity.Netcode;
 using UnityEngine;
@@ -7,21 +9,27 @@ namespace UI
 {
     public class LobbyController : MonoBehaviour
     {
-        
+        private NetworkList<PlayerEntry>.OnListChangedDelegate _playersList;
         [SerializeField] private LobbyState lobbyState = null!;
         [SerializeField] private Transform listRoot = null!;
         [SerializeField] private TMP_Text rowPrefab = null!;
 
+        private void Awake()
+        {
+            _playersList = _ => Rebuild();
+        }
+
         private void OnEnable()
         {
-            lobbyState.Players.OnListChanged += _ => Rebuild();
+            lobbyState.Players.OnListChanged -= _playersList;
+            lobbyState.Players.OnListChanged += _playersList;
             Rebuild();
         }
 
         private void OnDisable()
         {
             if (lobbyState != null)
-                lobbyState.Players.OnListChanged -= _ => Rebuild();
+                lobbyState.Players.OnListChanged -= _playersList;
         }
 
         private void Rebuild()
@@ -35,7 +43,7 @@ namespace UI
                 row.text = $"{p.Name.ToString()} (#{p.ClientId})";
             }
         }
-        
+
         public void StartButton()
         {
             if (NetworkManager.Singleton == null) return;
